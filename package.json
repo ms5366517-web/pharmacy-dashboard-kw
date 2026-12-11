@@ -1,0 +1,18 @@
+{
+  "name": "pharmacy-dashboard-kw",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@keep-lts/xlsx": "^0.18.6",
+    "@supabase/supabase-js": "^2.57.0"
+  },
+  "devDependencies": {
+    "vite": "^6.1.0"
+  }
+}
