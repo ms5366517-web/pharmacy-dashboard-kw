@@ -65,7 +65,9 @@ const state = {
   importWorker: null,
   editingProduct: null,
   editingStaff: null,
-  prescriptionFile: null
+  prescriptionFile: null,
+  prescriptionLoading: false,
+  prescriptionResult: null
 };
 let productRefreshTimer;
 let ordersRefreshTimer;
@@ -119,10 +121,14 @@ function loginView(error = '') {
 function navItems() {
   const items = [
     ['home', 'الرئيسية والبحث', icons.home, true],
-    ['products', 'الأصناف والمخزون', icons.package, can('products.read')],
+    ['medications', 'قسم الأدوية', icons.package, can('products.read')],
+    ['skincare', 'قسم سكن كير', icons.package, can('products.read')],
+    ['other', 'منتجات أخرى', icons.store, can('products.read')],
+    ['products', 'جميع الأصناف والمخزون', icons.package, can('products.read')],
     ['prescription', 'قارئ الوصفات', icons.camera, can('prescriptions.read')],
     ['orders', 'طلبات العملاء', icons.clipboard, can('orders.write')],
-    ['upload', 'استيراد Excel', icons.upload, can('imports.write')],
+    ['upload-moh', 'رفع ملف وزارة الصحة', icons.upload, can('imports.write')],
+    ['upload-inventory', 'رفع ملف منتجات الصيدلية', icons.upload, can('imports.write')],
     ['staff', 'الموظفون والصلاحيات', icons.people, isAdmin()],
     ['settings', 'الإعدادات والتصميم', icons.settings, isAdmin()]
   ];
@@ -163,10 +169,10 @@ function appShell(content) {
 }
 
 function pageTitle() {
-  return ({ home: 'الرئيسية والبحث', products: 'الأصناف والمخزون', productForm: state.editingProduct ? 'تعديل صنف' : 'إضافة صنف', prescription: 'قارئ الوصفات الطبية', orders: 'طلبات العملاء', orderForm: 'تسجيل طلب عميل', upload: 'استيراد الملفات', staff: 'الموظفون والصلاحيات', settings: 'الإعدادات والتصميم' })[state.route] || 'صيدليتي';
+  return ({ home: 'الرئيسية والبحث', medications: 'قسم الأدوية', skincare: 'قسم سكن كير', other: 'منتجات أخرى', products: 'جميع الأصناف والمخزون', productForm: state.editingProduct ? 'تعديل صنف' : 'إضافة صنف', prescription: 'قارئ الوصفات الطبية', orders: 'طلبات العملاء', orderForm: 'تسجيل طلب عميل', upload: 'استيراد الملفات', 'upload-moh': 'رفع ملف وزارة الصحة', 'upload-inventory': 'رفع ملف منتجات الصيدلية', staff: 'الموظفون والصلاحيات', settings: 'الإعدادات والتصميم' })[state.route] || 'صيدليتي';
 }
 function pageSubtitle() {
-  return ({ home: 'بحث سريع ومتابعة حركة الصيدلية', products: 'الأسعار والكميات والصلاحية والتصنيف', productForm: 'تحرير بيانات الصنف ومعلومات التخزين', prescription: 'التقاط وصفة ومراجعتها مع الصيدلي', orders: 'حجز سريع أو طلب توصيل', orderForm: 'سجّل تفاصيل طلب العميل', upload: 'تحديث بيانات الوزارة ومخزون الصيدلية', staff: 'إنشاء حساب الموظف وتحديد ما يستطيع الوصول إليه', settings: 'هوية التطبيق والأقسام وبيانات التواصل' })[state.route] || '';
+  return ({ home: 'بحث سريع ومتابعة حركة الصيدلية', medications: 'الأصناف الدوائية والأسعار والمخزون', skincare: 'العناية بالبشرة والعناية الشخصية', other: 'التجميل والمستلزمات والفيتامينات', products: 'الأسعار والكميات والصلاحية والتصنيف', productForm: 'تحرير بيانات الصنف ومعلومات التخزين', prescription: 'التقاط وصفة ومراجعتها مع الصيدلي', orders: 'حجز سريع أو طلب توصيل', orderForm: 'سجّل تفاصيل طلب العميل', upload: 'تحديث بيانات الوزارة ومخزون الصيدلية', 'upload-moh': 'تسعيرة وتصنيف وزارة الصحة الكويتية', 'upload-inventory': 'استيراد أصناف صيدليتك على دفعات', staff: 'إنشاء حساب الموظف وتحديد ما يستطيع الوصول إليه', settings: 'هوية التطبيق والأقسام وبيانات التواصل' })[state.route] || '';
 }
 
 function dateUntil(expiry) {
@@ -217,7 +223,7 @@ function homeView() {
       <button class="quick-card" data-route="products"><span class="quick-icon teal">${icons.store}</span><strong>منتجات صيدليتي</strong></button>
       ${can('products.write') ? `<button class="quick-card" data-route="productForm"><span class="quick-icon orange">${icons.plus}</span><strong>إضافة صنف</strong></button>` : ''}
       ${can('prescriptions.read') ? `<button class="quick-card" data-route="prescription"><span class="quick-icon blue">${icons.camera}</span><strong>تصوير وصفة</strong></button>` : ''}
-      ${can('imports.write') ? `<button class="quick-card" data-route="upload"><span class="quick-icon green">${icons.upload}</span><strong>استيراد ملفات</strong></button>` : ''}
+      ${can('imports.write') ? `<button class="quick-card" data-route="upload-inventory"><span class="quick-icon green">${icons.upload}</span><strong>استيراد ملفات</strong></button>` : ''}
     </div>
     <div class="metric-row">
       <div class="metric-card"><span>الأصناف</span><strong>${state.products.length.toLocaleString('ar-KW')}</strong></div>
@@ -235,9 +241,18 @@ function productTable(products, withActions = true) {
   }).join('')}</tbody></table></div>`;
 }
 function productsView() {
-  return `<div class="page-tools"><label class="search-field">${icons.search}<input id="productSearch" placeholder="ابحث بالاسم أو المادة أو الباركود"></label><select id="categoryFilter" class="select-control"><option value="">كل الأقسام</option>${state.settings.categories.map(c => `<option>${escapeHtml(c)}</option>`).join('')}</select>${can('products.write') ? `<button class="btn primary" data-route="productForm">${icons.plus}<span>إضافة صنف</span></button>` : ''}</div>
+  const categoryMap = {
+    medications: { title: 'قسم الأدوية', match: p => p.category === 'أدوية' },
+    skincare: { title: 'قسم سكن كير', match: p => p.category === 'سكن كير' || p.category === 'تجميل' },
+    other: { title: 'منتجات أخرى', match: p => p.category !== 'أدوية' && p.category !== 'سكن كير' && p.category !== 'تجميل' }
+  };
+  const categoryPage = categoryMap[state.route];
+  const categoryProducts = categoryPage
+    ? state.products.filter(categoryPage.match)
+    : state.products;
+  return `<div class="page-tools"><label class="search-field">${icons.search}<input id="productSearch" placeholder="ابحث بالاسم أو المادة أو الباركود"></label><select id="categoryFilter" class="select-control"><option value="">${categoryPage ? escapeHtml(categoryPage.title) : 'كل الأقسام'}</option>${state.settings.categories.map(c => `<option>${escapeHtml(c)}</option>`).join('')}</select>${can('products.write') ? `<button class="btn primary" data-route="productForm">${icons.plus}<span>إضافة صنف</span></button>` : ''}</div>
     <div class="info-banner">${icons.alert}<span>التصنيف الدوائي يحتاج بيانات MOH مؤكدة. القيم غير المحددة لا تُخمّن تلقائياً.</span></div>
-    <section id="productsTable">${productTable(state.products)}</section>`;
+    <section id="productsTable">${productTable(categoryProducts)}</section>`;
 }
 function productFormView() {
   const p = state.editingProduct || {};
@@ -255,13 +270,16 @@ function productFormView() {
       <label class="field-label">التصنيف حسب MOH<select name="requires_prescription">${choice('null', 'غير محدد — يحتاج مراجعة')}${choice('true', 'يصرف بوصفة طبية')}${choice('false', 'صرف حر OTC')}</select></label>
       <label class="field-label">حفظ مبرد<select name="refrigerated"><option value="null" ${p.refrigerated == null ? 'selected' : ''}>غير محدد</option><option value="true" ${p.refrigerated === true ? 'selected' : ''}>نعم — 2 إلى 8°م</option><option value="false" ${p.refrigerated === false ? 'selected' : ''}>لا</option></select></label>
       <label class="field-label">تاريخ انتهاء الصلاحية<input name="expiry_date" type="date" value="${escapeHtml(p.expiry_date)}"></label>
-      <label class="field-label">رابط صورة موثوقة<input name="image_url" type="url" placeholder="رابط صورة المنتج من مصدر موثوق" value="${escapeHtml(p.image_url)}"></label>
-      <label class="field-label file-field">رفع صورة العبوة الأصلية<input name="image_file" type="file" accept="image/jpeg,image/png,image/webp"><small>لا نبحث عشوائياً عن صور؛ الصورة تُرفع يدوياً أو عبر مصدر باركود موثوق.</small></label>
+      <label class="field-label">رابط صورة موثوقة<input id="productImageUrl" name="image_url" type="url" placeholder="رابط صورة المنتج من مصدر موثوق" value="${escapeHtml(p.image_url)}"></label>
+      <div class="image-actions"><button class="btn secondary" type="button" data-action="fetch-product-image">${icons.image}<span>جلب صورة عالية الدقة بالباركود/الاسم</span></button></div>
+      <label class="field-label file-field">رفع صورة العبوة الأصلية<input name="image_file" type="file" accept="image/jpeg,image/png,image/webp"><small>يُفضّل رفع صورة العبوة الأصلية أو اختيار نتيجة تجارية موثوقة جغرافياً.</small></label>
     </div>
     <div class="form-actions"><button class="btn primary" type="submit">${icons.save}<span>حفظ الصنف</span></button><button class="btn secondary" type="button" data-action="back">إلغاء</button></div>
   </form>`;
 }
 function uploadView() {
+  if (state.route === 'upload-moh') state.uploadTab = 'moh';
+  if (state.route === 'upload-inventory') state.uploadTab = 'inventory';
   return `<div class="upload-tabs"><button class="upload-tab ${state.uploadTab === 'moh' ? 'active' : ''}" data-action="upload-tab" data-tab="moh">ملف وزارة الصحة MOH</button><button class="upload-tab ${state.uploadTab === 'inventory' ? 'active' : ''}" data-action="upload-tab" data-tab="inventory">ملف منتجات الصيدلية</button></div>
     <div class="upload-explainer"><strong>${state.uploadTab === 'moh' ? 'تسعيرة وتصنيف وزارة الصحة' : 'مخزون وأصناف صيدليتي'}</strong><p>${state.uploadTab === 'moh' ? 'استورد السعر الرسمي وتصنيف الوصفة والتخزين. البيانات غير الموجودة في الملف ستبقى كما هي.' : 'استورد أسماء الأصناف والكميات والأسعار والباركود والصلاحية والأقسام.'}</p></div>
     <label class="dropzone" id="dropzone">${icons.upload}<strong>اسحب الملف هنا أو اختره من جهازك</strong><span>CSV أو XLSX أو XLS • حتى 50 ميغابايت • تُعالج الصفوف على دفعات</span><input id="importFile" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
@@ -295,10 +313,13 @@ function importPreviewView() {
     </section>`;
 }
 function prescriptionView() {
+  const result = state.prescriptionResult;
   return `<section class="form-card prescription-card"><div class="section-title"><div><h3>قارئ الوصفات الطبية</h3><p>التقاط صورة أو اختيار ملف للمراجعة</p></div></div>
-      <label class="rx-drop">${icons.camera}<strong>${state.prescriptionFile ? escapeHtml(state.prescriptionFile.name) : 'التقط الوصفة أو اختر صورة'}</strong><span>JPG أو PNG أو PDF</span><input id="rxFile" type="file" accept="image/*,application/pdf" capture="environment"></label>
+      <label class="rx-drop">${icons.camera}<strong>${state.prescriptionFile ? escapeHtml(state.prescriptionFile.name) : 'التقط الوصفة أو اختر صورة عالية الدقة'}</strong><span>JPG أو PNG أو WebP</span><input id="rxFile" type="file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
       ${state.prescriptionFile && state.prescriptionFile.type.startsWith('image/') ? `<img class="rx-preview" src="${URL.createObjectURL(state.prescriptionFile)}" alt="معاينة صورة الوصفة">` : ''}
-      <div class="info-banner"><strong>قراءة الوصفة الذكية غير مفعّلة بعد.</strong><span>لا نعرض أسماء أدوية أو بدائل متخيلة. يلزم إعداد خدمة رؤية معتمدة وسياسة خصوصية قبل إرسال صور وصفات المرضى لأي مزود خارجي.</span></div>
+      ${state.prescriptionFile ? `<button class="btn primary full" data-action="analyze-prescription" ${state.prescriptionLoading ? 'disabled' : ''}>${icons.camera}<span>${state.prescriptionLoading ? 'جارِ قراءة الصورة بدقة...' : 'قراءة الوصفة ومطابقتها مع المخزون'}</span></button>` : ''}
+      ${state.prescriptionLoading ? '<div class="info-banner">جارِ إرسال الصورة إلى خدمة الرؤية المُعتمدة ومراجعة النتائج محلياً.</div>' : ''}
+      ${result ? `<div class="prescription-results"><strong>نتائج المطابقة</strong>${result.map(item => `<div class="rx-result"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.status)}${item.match ? ` — ${escapeHtml(item.match.name)} بسعر ${money(item.match.price)} ` : ''}</span></div>`).join('')}</div>` : ''}
       <div class="safety-banner">${icons.alert}<strong>تنبيه: يُمنع صرف أي وصفة قبل مراجعة واعتماد الصيدلي المناوب.</strong></div>
     </section>`;
 }
@@ -352,9 +373,9 @@ function settingsView() {
 
 function currentView() {
   if (state.route === 'home') return homeView();
-  if (state.route === 'products') return productsView();
+  if (['products', 'medications', 'skincare', 'other'].includes(state.route)) return productsView();
   if (state.route === 'productForm') return productFormView();
-  if (state.route === 'upload') return uploadView();
+  if (['upload', 'upload-moh', 'upload-inventory'].includes(state.route)) return uploadView();
   if (state.route === 'prescription') return prescriptionView();
   if (state.route === 'orders') return ordersView();
   if (state.route === 'orderForm') return orderFormView();
@@ -412,9 +433,9 @@ function bindEvents() {
   }
 }
 function go(route, push = true) {
-  const routes = ['home', 'products', 'productForm', 'prescription', 'orders', 'orderForm', 'upload', 'staff', 'settings'];
+  const routes = ['home', 'products', 'medications', 'skincare', 'other', 'productForm', 'prescription', 'orders', 'orderForm', 'upload', 'upload-moh', 'upload-inventory', 'staff', 'settings'];
   if (!routes.includes(route)) route = 'home';
-  const required = { products: 'products.read', productForm: 'products.write', upload: 'imports.write', staff: 'admin', settings: 'admin', orders: 'orders.write', orderForm: 'orders.write', prescription: 'prescriptions.read' }[route];
+  const required = { products: 'products.read', medications: 'products.read', skincare: 'products.read', other: 'products.read', productForm: 'products.write', 'upload': 'imports.write', 'upload-moh': 'imports.write', 'upload-inventory': 'imports.write', staff: 'admin', settings: 'admin', orders: 'orders.write', orderForm: 'orders.write', prescription: 'prescriptions.read' }[route];
   if ((required === 'admin' && !isAdmin()) || (required && required !== 'admin' && !can(required))) {
     flash('ليست لديك صلاحية الوصول إلى هذه الصفحة.', 'error');
     return;
@@ -450,9 +471,11 @@ function handleAction(event) {
     render();
   }
   if (action === 'cancel-staff-edit') { state.editingStaff = null; render(); }
-  if (action === 'upload-tab') { state.importWorker?.terminate(); state.importWorker = null; state.uploadTab = button.dataset.tab; state.importDraft = null; render(); }
+  if (action === 'upload-tab') { state.importWorker?.terminate(); state.importWorker = null; state.uploadTab = button.dataset.tab; state.importDraft = null; go(button.dataset.tab === 'moh' ? 'upload-moh' : 'upload-inventory', false); }
   if (action === 'clear-import') { state.importWorker?.terminate(); state.importWorker = null; state.importDraft = null; render(); }
   if (action === 'run-import') runImport();
+  if (action === 'analyze-prescription') analyzePrescription();
+  if (action === 'fetch-product-image') fetchProductImage();
   if (action === 'filter-category') {
     go('products');
     const filter = document.querySelector('#categoryFilter');
@@ -601,7 +624,11 @@ function enterDemo() {
 function filterProducts() {
   const query = document.querySelector('#productSearch')?.value.trim().toLowerCase() || '';
   const category = document.querySelector('#categoryFilter')?.value || '';
-  const filtered = state.products.filter(p =>
+  let base = state.products;
+  if (state.route === 'medications') base = base.filter(p => p.category === 'أدوية');
+  if (state.route === 'skincare') base = base.filter(p => p.category === 'سكن كير' || p.category === 'تجميل');
+  if (state.route === 'other') base = base.filter(p => p.category !== 'أدوية' && p.category !== 'سكن كير' && p.category !== 'تجميل');
+  const filtered = base.filter(p =>
     (!category || p.category === category) &&
     (!query || `${p.name} ${p.active_ingredient || ''} ${p.barcode || ''}`.toLowerCase().includes(query))
   );
@@ -615,6 +642,74 @@ function nullableBoolean(value) {
   if (value === 'true') return true;
   if (value === 'false') return false;
   return null;
+}
+async function analyzePrescription() {
+  if (!state.prescriptionFile) return flash('اختر صورة الوصفة أولاً.', 'error');
+  if (!state.prescriptionFile.type.startsWith('image/')) return flash('يدعم القارئ صور JPG وPNG وWebP فقط.', 'error');
+  if (state.prescriptionFile.size > 8 * 1024 * 1024) return flash('حجم صورة الوصفة يجب ألا يتجاوز 8 ميغابايت.', 'error');
+  if (state.demo) return flash('يتطلب قارئ الوصفات تسجيل دخول سحابي ومفتاح رؤية مُعدّ في الخادم.', 'error');
+  state.prescriptionLoading = true;
+  state.prescriptionResult = null;
+  render();
+  try {
+    const bytes = new Uint8Array(await state.prescriptionFile.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    const { data, error } = await supabase.functions.invoke('product-assistant', {
+      body: {
+        action: 'vision',
+        mimeType: state.prescriptionFile.type,
+        imageBase64: btoa(binary)
+      }
+    });
+    if (error) throw error;
+    const medicines = Array.isArray(data?.medicines) ? data.medicines : [];
+    state.prescriptionResult = medicines.map(item => {
+      const name = String(item.name || '').trim();
+      const ingredient = String(item.active_ingredient || '').trim();
+      const exact = state.products.find(p =>
+        (name && p.name.toLowerCase().includes(name.toLowerCase())) ||
+        (ingredient && p.active_ingredient && p.active_ingredient.toLowerCase().includes(ingredient.toLowerCase()))
+      );
+      if (exact) return { name, status: exact.quantity > 0 ? 'متوفر في المخزون' : 'غير متوفر في المخزون', match: exact };
+      const alternative = ingredient
+        ? state.products.find(p => p.quantity > 0 && p.active_ingredient && p.active_ingredient.toLowerCase().includes(ingredient.toLowerCase()))
+        : null;
+      return { name, status: alternative ? 'غير متوفر بالاسم — يوجد بديل بالمادة الفعالة' : 'غير متوفر ولا يوجد بديل مسجّل', match: alternative };
+    });
+  } catch (error) {
+    flash('تعذرت قراءة الوصفة: ' + (error.message || 'تحقق من إعدادات خدمة الرؤية'), 'error');
+  } finally {
+    state.prescriptionLoading = false;
+    render();
+  }
+}
+async function fetchProductImage() {
+  const form = document.querySelector('#productForm');
+  if (!form) return;
+  const data = new FormData(form);
+  const name = String(data.get('name') || '').trim();
+  const barcode = String(data.get('barcode') || '').trim();
+  if (!name && !barcode) return flash('أدخل اسم الصنف أو الباركود أولاً.', 'error');
+  if (state.demo) return flash('جلب الصور الحقيقية متاح بعد الربط السحابي.', 'error');
+  const button = document.querySelector('[data-action="fetch-product-image"]');
+  if (button) button.disabled = true;
+  try {
+    const { data: result, error } = await supabase.functions.invoke('product-assistant', {
+      body: { action: 'images', name, barcode }
+    });
+    if (error) throw error;
+    const imageUrl = safeHttpUrl(result?.image_url);
+    if (!imageUrl) throw new Error(result?.message || 'لم نجد صورة تجارية موثوقة لهذا الصنف');
+    document.querySelector('#productImageUrl').value = imageUrl;
+    flash('تم اختيار صورة تجارية موثوقة. احفظ الصنف لتثبيتها.');
+  } catch (error) {
+    flash('تعذّر جلب الصورة: ' + (error.message || 'خطأ غير معروف'), 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 async function uploadProductImage(file) {
   if (!file) return '';

@@ -39,6 +39,25 @@ function parseDate(value) {
     if (parsed.getUTCDate() === Number(day) && parsed.getUTCMonth() === Number(month) - 1) return parsed.toISOString().slice(0, 10);
     return null;
   }
+
+  function classifyCategory(name, activeIngredient, explicitCategory) {
+    const explicit = String(explicitCategory || '').trim();
+    if (explicit) return explicit;
+    const text = `${name} ${activeIngredient}`.toLowerCase();
+    if (/كريم|مرطب|سيروم|شامبو|واقي شمس|تفتيح|بشرة|شعر|جل الاستحمام|مزيل عرق|سكن كير|skincare|cream|lotion|serum|sunscreen/.test(text)) {
+      return 'سكن كير';
+    }
+    if (/مكمل|فيتامين|زنك|حديد|كالسيوم|فيتامين|supplement|vitamin/.test(text)) {
+      return 'فيتامينات ومكملات';
+    }
+    if (/ماسكارا|روج|كونسيلر|بودرة|مكياج|تجميل|makeup|lipstick/.test(text)) {
+      return 'تجميل';
+    }
+    if (/ملقط|شاش|ضماد|ميزان|كمامة|قفاز|جهاز قياس|مستهلكات طبية|gauze|mask/.test(text)) {
+      return 'مستلزمات طبية';
+    }
+    return 'أدوية';
+  }
   const date = new Date(text);
   return Number.isNaN(date.valueOf()) ? null : date.toISOString().slice(0, 10);
 }
@@ -56,9 +75,12 @@ function mapRow(row, mappings, source) {
   if (price !== null && price >= 0) product.price = price;
   const quantity = parseNumber(value('quantity'));
   if (quantity !== null && quantity >= 0 && source === 'inventory') product.quantity = Math.trunc(quantity);
-  if (mappings.category && source === 'inventory') {
-    product.category = String(value('category') || '').trim() || 'غير مصنف';
-  }
+  const activeIngredient = String(value('ingredient') || '').trim();
+  if (activeIngredient) product.active_ingredient = activeIngredient;
+  const explicitCategory = mappings.category ? String(value('category') || '').trim() : '';
+  product.category = source === 'moh'
+    ? (explicitCategory || 'أدوية')
+    : classifyCategory(name, activeIngredient, explicitCategory);
   for (const [field, property] of [['rx', 'requires_prescription'], ['cold', 'refrigerated']]) {
     if (mappings[field] && String(value(field)).trim()) {
       const parsed = parseBool(value(field), field);

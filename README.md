@@ -25,9 +25,18 @@ from new_pharmacy;
 supabase login
 supabase link --project-ref fmtpukjrnfcfavjbvdji
 supabase functions deploy staff-admin
+supabase functions deploy product-assistant
 ```
 
 وظيفة الموظفين تستخدم صلاحية الإدارة داخل الخادم فقط. لا تضع `service_role` في تطبيق المتصفح أو GitHub. مفتاح `publishable` المضمّن مخصص للواجهة العامة، وتعتمد الحماية على سياسات RLS في `schema.sql`.
+
+بعد نشر `product-assistant`، اضبط مفاتيح المزودات داخل Supabase ولا تضعها في المتصفح:
+
+```sh
+supabase secrets set GEMINI_API_KEY=المفتاح
+supabase secrets set GOOGLE_CSE_API_KEY=المفتاح
+supabase secrets set GOOGLE_CSE_CX=معرفمحركالبحث
+```
 
 ## التشغيل المحلي
 
@@ -42,4 +51,4 @@ npm run dev
 
 الاستيراد يدعم CSV وXLS وXLSX حتى 50 ميغابايت للملف، ويكتب البيانات على دفعات من 250 صفاً. اختر عناوين الأعمدة وراجع المعاينة قبل الاعتماد. لا يمكن ضمان حجم غير محدود أو قبول أي صيغة عشوائية. تصنيف الوصفة والتبريد لا يُخمن؛ يحتاج قيمة صريحة من ملف الوزارة أو مراجعة مسؤول الصيدلية. صور المنتجات لا تُجلب عشوائياً.
 
-الصور الطبية لا ترسل إلى خدمة ذكاء اصطناعي في هذه النسخة. يلزم اختيار مزود معتمد وإعداد وظيفة خادمية ومراجعة الخصوصية قبل تفعيل OCR.
+قراءة الوصفات تكتمل عبر وظيفة Supabase `product-assistant` ومفتاح Gemini السري. جلب صور العبوة يتطلب Google Programmable Search أو مزود آخر مضبوط سرياً في الخادم؛ لا تُقبل نتيجة عشوائية دون مراجعة المستخدم.

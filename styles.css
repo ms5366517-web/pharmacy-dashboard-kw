@@ -196,6 +196,12 @@ svg { width: 21px; height: 21px; flex: 0 0 auto; }
 .progress-track i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
 .import-progress span { display: block; color: #7385a0; font-size: 10px; margin-top: 5px; }
 .prescription-card { padding: 17px; }
+.image-actions { grid-column: 1/-1; }
+.prescription-results { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.prescription-results > strong { font-size: 12px; }
+.rx-result { border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; padding: 11px; }
+.rx-result strong, .rx-result span { display: block; }
+.rx-result span { color: #64758d; font-size: 10px; margin-top: 5px; line-height: 1.7; }
 .rx-drop { min-height: 225px; }
 .rx-preview { display: block; max-width: min(100%, 440px); max-height: 450px; object-fit: contain; margin: 15px auto; border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; }
 .safety-banner { margin-top: 13px; border: 1px solid #ffd4dc; background: var(--red-soft); color: #c42f4e; border-radius: 12px; padding: 13px; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 11px; line-height: 1.7; text-align: center; }
