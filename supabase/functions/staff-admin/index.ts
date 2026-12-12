@@ -9,9 +9,16 @@ const corsHeaders = {
 const allowedPermissions = new Set([
   "products.read",
   "products.write",
+  "inventory.write",
   "imports.write",
   "orders.write",
   "prescriptions.read",
+  "suppliers.read",
+  "suppliers.write",
+  "sales.read",
+  "sales.write",
+  "invoices.read",
+  "invoices.write",
 ]);
 
 Deno.serve(async (request: Request) => {

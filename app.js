@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 const SUPABASE_URL = 'https://fmtpukjrnfcfavjbvdji.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_sgO3oZK3IDFvm3YMBZ6M8g__Dwmc49w';
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage: window.sessionStorage }
 });
 
 const icons = {
@@ -30,17 +30,18 @@ const icons = {
 const permissionsList = [
   ['products.read', 'مشاهدة الأصناف والأسعار'],
   ['products.write', 'إضافة وتعديل الأصناف والمخزون'],
+  ['inventory.write', 'تسجيل حركات وتسوية المخزون'],
   ['imports.write', 'رفع ملفات الوزارة والمخزون'],
   ['orders.write', 'تسجيل ومتابعة طلبات العملاء'],
-  ['prescriptions.read', 'استخدام قارئ الوصفات']
+  ['prescriptions.read', 'استخدام قارئ الوصفات'],
+  ['suppliers.read', 'مشاهدة الموردين'],
+  ['suppliers.write', 'إدارة الموردين'],
+  ['sales.read', 'مشاهدة المبيعات'],
+  ['sales.write', 'تسجيل المبيعات'],
+  ['invoices.read', 'مشاهدة الفواتير'],
+  ['invoices.write', 'تحديث حالة السداد']
 ];
 const categoriesDefault = ['أدوية', 'سكن كير', 'تجميل', 'مستلزمات طبية', 'فيتامينات ومكملات', 'غير مصنف'];
-const demoProducts = [
-  { id: 'demo-1', name: 'باراسيتامول 500 مجم', active_ingredient: 'Paracetamol', barcode: '6281000011012', price: 1.2, quantity: 36, category: 'أدوية', requires_prescription: false, refrigerated: false, expiry_date: '2027-12-01', image_url: '' },
-  { id: 'demo-2', name: 'أموكسيسيلين 500 مجم', active_ingredient: 'Amoxicillin', barcode: '6281000011029', price: 2.85, quantity: 18, category: 'أدوية', requires_prescription: true, refrigerated: false, expiry_date: '2027-04-15', image_url: '' },
-  { id: 'demo-3', name: 'إنسولين جلارجين', active_ingredient: 'Insulin Glargine', barcode: '6281000011036', price: 8.75, quantity: 4, category: 'أدوية', requires_prescription: true, refrigerated: true, expiry_date: '2026-09-10', image_url: '' },
-  { id: 'demo-4', name: 'مرطب سيراميد للبشرة', active_ingredient: '', barcode: '', price: 6.5, quantity: 12, category: 'سكن كير', requires_prescription: false, refrigerated: false, expiry_date: '', image_url: '' }
-];
 const defaultSettings = {
   name: 'صيدليتي',
   englishName: 'My Pharmacy',
@@ -52,19 +53,23 @@ const state = {
   session: null,
   profile: null,
   pharmacy: null,
-  demo: false,
   route: 'home',
   history: ['home'],
   drawer: false,
   products: [],
   orders: [],
   staff: [],
+  suppliers: [],
+  sales: [],
+  invoices: [],
+  inventoryMovements: [],
   settings: { ...defaultSettings },
   uploadTab: 'moh',
   importDraft: null,
   importWorker: null,
   editingProduct: null,
   editingStaff: null,
+  editingSupplier: null,
   prescriptionFile: null,
   prescriptionLoading: false,
   prescriptionResult: null
@@ -83,8 +88,8 @@ const safeHttpUrl = value => {
   }
 };
 const money = value => `${Number(value || 0).toFixed(3)} د.ك`;
-const isAdmin = () => state.demo || state.profile?.role === 'admin';
-const can = permission => state.demo || isAdmin() || state.profile?.permissions?.[permission] === true;
+const isAdmin = () => state.profile?.role === 'admin';
+const can = permission => isAdmin() || state.profile?.permissions?.[permission] === true;
 const flash = (message, type = 'success') => {
   const toast = document.querySelector('#toast');
   if (!toast) return;
@@ -93,13 +98,6 @@ const flash = (message, type = 'success') => {
   window.clearTimeout(flash.timeout);
   flash.timeout = window.setTimeout(() => toast.classList.remove('show'), 3500);
 };
-const saveDemo = () => {
-  localStorage.setItem('pharmacy-demo-products', JSON.stringify(state.products));
-  localStorage.setItem('pharmacy-demo-settings', JSON.stringify(state.settings));
-  localStorage.setItem('pharmacy-demo-staff', JSON.stringify(state.staff));
-  localStorage.setItem('pharmacy-demo-orders', JSON.stringify(state.orders));
-};
-
 function loginView(error = '') {
   return `<div class="login-page" dir="rtl">
     <div class="login-brand"><span class="brand-icon">${icons.logo}</span><div><strong>${escapeHtml(state.settings.name)}</strong><small>${escapeHtml(state.settings.description)}</small></div></div>
@@ -112,8 +110,7 @@ function loginView(error = '') {
         <label class="field-label">كلمة المرور<input name="password" type="password" required autocomplete="current-password" placeholder="كلمة المرور"></label>
         <button class="btn primary full" type="submit">تسجيل الدخول</button>
       </form>
-      <button class="text-btn demo-entry" data-action="demo">استعراض واجهة تجريبية ببيانات غير حقيقية</button>
-      <div class="login-note">البيانات الحقيقية متاحة فقط بعد إعداد قاعدة بيانات الصيدلية وصلاحياتها.</div>
+      <div class="login-note">تسجيل الدخول متصل بقاعدة البيانات السحابية. اطلب حساباً من مدير الصيدلية.</div>
     </section>
   </div>`;
 }
@@ -127,6 +124,10 @@ function navItems() {
     ['products', 'جميع الأصناف والمخزون', icons.package, can('products.read')],
     ['prescription', 'قارئ الوصفات', icons.camera, can('prescriptions.read')],
     ['orders', 'طلبات العملاء', icons.clipboard, can('orders.write')],
+    ['sales', 'المبيعات', icons.clipboard, can('sales.read') || can('sales.write')],
+    ['invoices', 'الفواتير', icons.clipboard, can('invoices.read') || can('invoices.write')],
+    ['suppliers', 'الموردون', icons.people, can('suppliers.read') || can('suppliers.write')],
+    ['inventory', 'حركة المخزون', icons.package, can('inventory.write')],
     ['upload-moh', 'رفع ملف وزارة الصحة', icons.upload, can('imports.write')],
     ['upload-inventory', 'رفع ملف منتجات الصيدلية', icons.upload, can('imports.write')],
     ['staff', 'الموظفون والصلاحيات', icons.people, isAdmin()],
@@ -145,7 +146,7 @@ function appShell(content) {
       <div class="drawer-top"><div class="brand-icon">${icons.logo}</div><div class="drawer-brand"><strong>${escapeHtml(state.settings.name)}</strong><small>${escapeHtml(state.settings.englishName)}</small></div><button class="icon-btn close-drawer" data-action="close-drawer">${icons.close}</button></div>
       <div class="role-card"><span class="role-icon">${icons.settings}</span><div><strong>${escapeHtml(state.profile?.display_name || 'مالك الصيدلية')}</strong><small>${isAdmin() ? 'مالك الصيدلية — جميع الصلاحيات' : 'موظف الصيدلية'}</small></div></div>
       <div class="drawer-caption">التنقل</div><nav class="drawer-nav">${navItems()}</nav>
-      <div class="drawer-bottom"><div class="account-row"><div class="avatar">${escapeHtml(initial)}</div><div><strong>${escapeHtml(state.profile?.display_name || 'وضع تجريبي')}</strong><small>${state.demo ? 'بيانات محلية تجريبية' : escapeHtml(state.profile?.username || '')}</small></div></div><button class="logout-link" data-action="logout">${icons.logout}<span>تسجيل الخروج</span></button></div>
+      <div class="drawer-bottom"><div class="account-row"><div class="avatar">${escapeHtml(initial)}</div><div><strong>${escapeHtml(state.profile?.display_name || '')}</strong><small>${escapeHtml(state.profile?.username || '')}</small></div></div><button class="logout-link" data-action="logout">${icons.logout}<span>تسجيل الخروج</span></button></div>
     </aside>
     <header class="mobile-header">
       <div class="mobile-nav-start"><button class="menu-button" data-action="open-drawer">${icons.menu}<span>القائمة</span></button><button class="mobile-back" data-action="back" aria-label="رجوع">${icons.back}</button></div>
@@ -155,9 +156,8 @@ function appShell(content) {
     <main class="main-content">
       <header class="desktop-topbar">
         <div class="page-heading"><button class="back-button" data-action="back" title="رجوع">${icons.back}</button><div><h1>${pageTitle()}</h1><p>${pageSubtitle()}</p></div></div>
-        <div class="top-tools"><span class="sync-state ${state.demo ? 'local' : ''}"><i></i>${state.demo ? 'وضع تجريبي' : 'متصل'}</span><button class="icon-btn" data-action="open-drawer" aria-label="القائمة">${icons.menu}</button></div>
+        <div class="top-tools"><span class="sync-state"><i></i>متصل بالسحابة</span><button class="icon-btn" data-action="open-drawer" aria-label="القائمة">${icons.menu}</button></div>
       </header>
-      ${state.demo ? `<div class="demo-banner">هذه معاينة ببيانات تجريبية؛ التعديلات لا تنتقل إلى أجهزة الموظفين.</div>` : ''}
       <section class="page-content">${content}</section>
     </main>
     <nav class="bottom-nav">
@@ -169,10 +169,10 @@ function appShell(content) {
 }
 
 function pageTitle() {
-  return ({ home: 'الرئيسية والبحث', medications: 'قسم الأدوية', skincare: 'قسم سكن كير', other: 'منتجات أخرى', products: 'جميع الأصناف والمخزون', productForm: state.editingProduct ? 'تعديل صنف' : 'إضافة صنف', prescription: 'قارئ الوصفات الطبية', orders: 'طلبات العملاء', orderForm: 'تسجيل طلب عميل', upload: 'استيراد الملفات', 'upload-moh': 'رفع ملف وزارة الصحة', 'upload-inventory': 'رفع ملف منتجات الصيدلية', staff: 'الموظفون والصلاحيات', settings: 'الإعدادات والتصميم' })[state.route] || 'صيدليتي';
+  return ({ home: 'الرئيسية والبحث', medications: 'قسم الأدوية', skincare: 'قسم سكن كير', other: 'منتجات أخرى', products: 'جميع الأصناف والمخزون', productForm: state.editingProduct ? 'تعديل صنف' : 'إضافة صنف', prescription: 'قارئ الوصفات الطبية', orders: 'طلبات العملاء', orderForm: 'تسجيل طلب عميل', sales: 'المبيعات', saleForm: 'تسجيل عملية بيع', invoices: 'الفواتير', suppliers: 'الموردون', supplierForm: state.editingSupplier ? 'تعديل مورد' : 'إضافة مورد', inventory: 'حركة المخزون', upload: 'استيراد الملفات', 'upload-moh': 'رفع ملف وزارة الصحة', 'upload-inventory': 'رفع ملف منتجات الصيدلية', staff: 'الموظفون والصلاحيات', settings: 'الإعدادات والتصميم' })[state.route] || 'صيدليتي';
 }
 function pageSubtitle() {
-  return ({ home: 'بحث سريع ومتابعة حركة الصيدلية', medications: 'الأصناف الدوائية والأسعار والمخزون', skincare: 'العناية بالبشرة والعناية الشخصية', other: 'التجميل والمستلزمات والفيتامينات', products: 'الأسعار والكميات والصلاحية والتصنيف', productForm: 'تحرير بيانات الصنف ومعلومات التخزين', prescription: 'التقاط وصفة ومراجعتها مع الصيدلي', orders: 'حجز سريع أو طلب توصيل', orderForm: 'سجّل تفاصيل طلب العميل', upload: 'تحديث بيانات الوزارة ومخزون الصيدلية', 'upload-moh': 'تسعيرة وتصنيف وزارة الصحة الكويتية', 'upload-inventory': 'استيراد أصناف صيدليتك على دفعات', staff: 'إنشاء حساب الموظف وتحديد ما يستطيع الوصول إليه', settings: 'هوية التطبيق والأقسام وبيانات التواصل' })[state.route] || '';
+  return ({ home: 'بحث سريع ومتابعة حركة الصيدلية', medications: 'الأصناف الدوائية والأسعار والمخزون', skincare: 'العناية بالبشرة والعناية الشخصية', other: 'التجميل والمستلزمات والفيتامينات', products: 'الأسعار والكميات والصلاحية والتصنيف', productForm: 'تحرير بيانات الصنف ومعلومات التخزين', prescription: 'التقاط وصفة ومراجعتها مع الصيدلي', orders: 'حجز سريع أو طلب توصيل', orderForm: 'سجّل تفاصيل طلب العميل', sales: 'تسجيل المبيعات وخصم المخزون تلقائياً', saleForm: 'الفاتورة تنشأ تلقائياً بعد اعتماد البيع', invoices: 'متابعة الفواتير والسداد اليدوي', suppliers: 'بيانات جهات التوريد', supplierForm: 'إدارة بيانات المورد', inventory: 'سجل التغييرات والتوريد والبيع على المخزون', upload: 'تحديث بيانات الوزارة ومخزون الصيدلية', 'upload-moh': 'تسعيرة وتصنيف وزارة الصحة الكويتية', 'upload-inventory': 'استيراد أصناف صيدليتك على دفعات', staff: 'إنشاء حساب الموظف وتحديد ما يستطيع الوصول إليه', settings: 'هوية التطبيق والأقسام وبيانات التواصل' })[state.route] || '';
 }
 
 function dateUntil(expiry) {
@@ -237,7 +237,7 @@ function productTable(products, withActions = true) {
   if (!products.length) return `<div class="empty-state">${icons.package}<strong>لا توجد أصناف مسجلة بعد</strong><span>أضف صنفاً أو استورد ملف مخزونك.</span>${can('products.write') ? '<button class="btn primary" data-route="productForm">إضافة أول صنف</button>' : ''}</div>`;
   return `<div class="table-wrap"><table class="data-table"><thead><tr><th>الصنف</th><th>السعر</th><th>الكمية</th><th>التصنيف</th><th>الصلاحية</th>${withActions ? '<th>إجراءات</th>' : ''}</tr></thead><tbody>${products.map(p => {
     const status = productStatus(p);
-    return `<tr><td><div class="product-cell">${productImage(p)}<div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.active_ingredient || p.barcode || 'لا توجد مادة فعالة مسجلة')}</small></div></div></td><td class="price-cell">${money(p.price)}</td><td><span class="stock ${status[1]}">${Number(p.quantity || 0)} <small>${status[0]}</small></span></td><td>${productTag(p)}</td><td>${expiryLabel(p)}</td>${withActions ? `<td><button class="row-edit" data-action="edit-product" data-id="${escapeHtml(p.id)}" ${can('products.write') ? '' : 'disabled'}>تعديل</button></td>` : ''}</tr>`;
+    return `<tr><td><div class="product-cell">${productImage(p)}<div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.active_ingredient || p.barcode || 'لا توجد مادة فعالة مسجلة')}</small></div></div></td><td class="price-cell">${money(p.price)}</td><td><span class="stock ${status[1]}">${Number(p.quantity || 0)} <small>${status[0]}</small></span></td><td>${productTag(p)}</td><td>${expiryLabel(p)}</td>${withActions ? `<td><button class="row-edit" data-action="edit-product" data-id="${escapeHtml(p.id)}" ${can('products.write') ? '' : 'disabled'}>تعديل</button>${can('products.write') ? `<button class="row-edit danger-action" data-action="delete-product" data-id="${escapeHtml(p.id)}">إيقاف</button>` : ''}</td>` : ''}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
 function productsView() {
@@ -325,8 +325,9 @@ function prescriptionView() {
 }
 function ordersView() {
   const rows = state.orders;
+  const statuses = { new: 'جديد', ready: 'جاهز', completed: 'مكتمل', cancelled: 'ملغي' };
   return `<div class="page-tools"><div><h2 class="subheading">طلبات الحجز والتوصيل</h2><p class="muted-text">إدخال طلبات العملاء غير ظاهر في الشاشة الرئيسية.</p></div>${can('orders.write') ? `<button class="btn primary" data-route="orderForm">${icons.plus}<span>طلب جديد</span></button>` : ''}</div>
-    ${rows.length ? `<div class="order-list">${rows.map(o => `<article class="order-card"><div><strong>${escapeHtml(o.customer_name)}</strong><small>${escapeHtml(o.phone)} • ${o.order_type === 'delivery' ? 'توصيل' : 'حجز سريع'}</small></div><span class="order-state">${escapeHtml(o.status || 'new')}</span></article>`).join('')}</div>` : '<div class="empty-state">لا توجد طلبات مسجلة.</div>'}`;
+    ${rows.length ? `<div class="order-list">${rows.map(o => `<article class="order-card"><div><strong>${escapeHtml(o.customer_name)}</strong><small>${escapeHtml(o.phone)} • ${o.order_type === 'delivery' ? 'توصيل' : 'حجز سريع'}</small></div><select class="select-control order-status" data-order-status data-id="${escapeHtml(o.id)}">${Object.entries(statuses).map(([value,label]) => `<option value="${value}" ${o.status === value ? 'selected' : ''}>${label}</option>`).join('')}</select><button class="row-edit danger-action" data-action="delete-order" data-id="${escapeHtml(o.id)}">حذف</button></article>`).join('')}</div>` : '<div class="empty-state">لا توجد طلبات مسجلة.</div>'}`;
 }
 function orderFormView() {
   return `<form class="form-card" id="orderForm"><div class="form-grid">
@@ -337,6 +338,53 @@ function orderFormView() {
     <label class="field-label full">الأصناف المطلوبة<textarea name="items" required rows="4" placeholder="اسم الصنف والكمية — صنف في كل سطر"></textarea></label>
     <label class="field-label full">ملاحظات<textarea name="notes" rows="2"></textarea></label>
   </div><div class="form-actions"><button class="btn primary" type="submit">${icons.save}<span>تسجيل الطلب</span></button><button class="btn secondary" type="button" data-action="back">إلغاء</button></div></form>`;
+}
+function suppliersView() {
+  return `<div class="page-tools"><div><h2 class="subheading">سجل الموردين</h2><p class="muted-text">البيانات محصورة بمؤسسة الصيدلية.</p></div>${can('suppliers.write') ? `<button class="btn primary" data-route="supplierForm">${icons.plus}<span>إضافة مورد</span></button>` : ''}</div>
+    ${state.suppliers.length ? `<div class="staff-list">${state.suppliers.map(s => `<article class="staff-card"><div class="staff-detail"><strong>${escapeHtml(s.name)}</strong><small>${escapeHtml(s.contact_name || 'بدون جهة اتصال')} • ${escapeHtml(s.phone || s.email || 'لا توجد وسيلة اتصال')}</small></div><span class="order-state">${s.is_active ? 'نشط' : 'موقوف'}</span>${can('suppliers.write') ? `<button class="row-edit" data-action="edit-supplier" data-id="${escapeHtml(s.id)}">تعديل</button><button class="row-edit danger-action" data-action="delete-supplier" data-id="${escapeHtml(s.id)}">حذف</button>` : ''}</article>`).join('')}</div>` : '<div class="empty-state">لا يوجد موردون مسجلون.</div>'}`;
+}
+function supplierFormView() {
+  const supplier = state.editingSupplier || {};
+  return `<form class="form-card" id="supplierForm"><div class="form-grid">
+    <label class="field-label">اسم المورد *<input name="name" required value="${escapeHtml(supplier.name)}"></label>
+    <label class="field-label">جهة الاتصال<input name="contact_name" value="${escapeHtml(supplier.contact_name)}"></label>
+    <label class="field-label">الهاتف<input name="phone" inputmode="tel" value="${escapeHtml(supplier.phone)}"></label>
+    <label class="field-label">البريد الإلكتروني<input name="email" type="email" value="${escapeHtml(supplier.email)}"></label>
+    <label class="field-label full">العنوان<input name="address" value="${escapeHtml(supplier.address)}"></label>
+    <label class="field-label full">ملاحظات<textarea name="notes" rows="3">${escapeHtml(supplier.notes)}</textarea></label>
+    <label class="field-label">الحالة<select name="is_active"><option value="true" ${supplier.is_active !== false ? 'selected' : ''}>نشط</option><option value="false" ${supplier.is_active === false ? 'selected' : ''}>موقوف</option></select></label>
+  </div><div class="form-actions"><button class="btn primary" type="submit">${icons.save}<span>حفظ المورد</span></button><button class="btn secondary" type="button" data-action="back">إلغاء</button></div></form>`;
+}
+function saleLineView() {
+  return `<div class="sale-line"><select class="select-control sale-product" required><option value="">اختر الصنف</option>${state.products.map(p => `<option value="${escapeHtml(p.id)}" ${p.quantity < 1 ? 'disabled' : ''}>${escapeHtml(p.name)} — ${money(p.price)} — متوفر ${p.quantity}</option>`).join('')}</select><input class="sale-quantity" type="number" min="1" value="1" required aria-label="الكمية"><button class="row-edit danger-action" type="button" data-action="remove-sale-line">إزالة</button></div>`;
+}
+function salesView() {
+  return `<div class="page-tools"><div><h2 class="subheading">سجل المبيعات</h2><p class="muted-text">كل عملية بيع تنشئ فاتورة وتخصم المخزون في معاملة واحدة.</p></div>${can('sales.write') ? `<button class="btn primary" data-route="saleForm">${icons.plus}<span>تسجيل بيع</span></button>` : ''}</div>
+    ${state.sales.length ? `<div class="order-list">${state.sales.map(s => `<article class="order-card"><div><strong>بيع #${Number(s.sale_number).toLocaleString('ar-KW')} — ${money(s.total)}</strong><small>${new Date(s.created_at).toLocaleString('ar-KW')} • ${s.sale_items?.length || 0} صنف</small></div><span class="order-state">${escapeHtml(s.status)}</span>${can('sales.write') && s.status === 'completed' ? `<button class="row-edit danger-action" data-action="void-sale" data-id="${escapeHtml(s.id)}">إلغاء وإرجاع المخزون</button>` : ''}</article>`).join('')}</div>` : '<div class="empty-state">لا توجد مبيعات بعد.</div>'}`;
+}
+function saleFormView() {
+  return `<form class="form-card" id="saleForm"><div class="section-title"><div><h3>تفاصيل البيع</h3><p>الأسعار والمخزون يتحقق منهما الخادم قبل حفظ العملية.</p></div></div>
+    <div id="saleLines">${saleLineView()}</div><button class="btn secondary" type="button" data-action="add-sale-line">${icons.plus}<span>إضافة صنف</span></button>
+    <div class="form-grid" style="margin-top:14px">
+      <label class="field-label">الخصم (د.ك)<input name="discount" type="number" step="0.001" min="0" value="0"></label>
+      <label class="field-label">طريقة الدفع<select name="payment_method"><option value="cash">نقداً</option><option value="knet">كي نت</option><option value="card">بطاقة</option><option value="other">أخرى</option></select></label>
+      <label class="field-label">حالة الدفع<select name="payment_status"><option value="paid">مدفوع بالكامل</option><option value="unpaid">غير مدفوع</option><option value="partially_paid">مدفوع جزئياً</option></select></label>
+      <label class="field-label">المبلغ المدفوع (د.ك)<input name="paid_amount" type="number" step="0.001" min="0" value="0"></label>
+      <label class="field-label full">ملاحظات<textarea name="notes" rows="2"></textarea></label>
+    </div><div class="form-actions"><button class="btn primary" type="submit">${icons.save}<span>اعتماد البيع وإنشاء الفاتورة</span></button><button class="btn secondary" type="button" data-action="back">إلغاء</button></div></form>`;
+}
+function invoicesView() {
+  const paymentLabels = { paid: 'مدفوعة', unpaid: 'غير مدفوعة', partially_paid: 'مدفوعة جزئياً', refunded: 'مستردة' };
+  return state.invoices.length ? `<div class="order-list">${state.invoices.map(i => {
+    const total = Number(i.sales?.total || 0);
+    return `<article class="order-card"><div><strong>فاتورة #${Number(i.invoice_number).toLocaleString('ar-KW')} — ${money(total)}</strong><small>طريقة الدفع: ${escapeHtml(i.payment_method)} • المدفوع: ${money(i.paid_amount)}</small></div><span class="order-state">${paymentLabels[i.payment_status] || escapeHtml(i.payment_status)}</span>${can('invoices.write') && !['paid', 'refunded'].includes(i.payment_status) ? `<button class="row-edit" data-action="mark-invoice-paid" data-id="${escapeHtml(i.id)}">تسجيل السداد</button>` : ''}</article>`;
+  }).join('')}</div>` : '<div class="empty-state">لا توجد فواتير مسجلة؛ تُنشأ الفاتورة آلياً عند اعتماد البيع.</div>';
+}
+function inventoryView() {
+  const movementLabels = { sale: 'بيع', return: 'إرجاع', restock: 'توريد', adjustment: 'تسوية' };
+  return state.inventoryMovements.length
+    ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>الصنف</th><th>نوع الحركة</th><th>التغير</th><th>المرجع</th><th>التاريخ</th></tr></thead><tbody>${state.inventoryMovements.map(m => `<tr><td>${escapeHtml(m.products?.name || 'صنف محذوف')}</td><td>${movementLabels[m.movement_type] || escapeHtml(m.movement_type)}</td><td>${Number(m.quantity_change) > 0 ? '+' : ''}${Number(m.quantity_change)}</td><td>${escapeHtml(m.reference || m.notes || '—')}</td><td>${new Date(m.created_at).toLocaleString('ar-KW')}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty-state">لا توجد حركات مخزون مسجلة بعد.</div>';
 }
 function staffView() {
   return `<div class="page-tools"><div><h2 class="subheading">حسابات الموظفين</h2><p class="muted-text">الصلاحيات تتطبق على قاعدة البيانات، وليس إخفاء الأزرار فقط.</p></div></div>
@@ -379,13 +427,19 @@ function currentView() {
   if (state.route === 'prescription') return prescriptionView();
   if (state.route === 'orders') return ordersView();
   if (state.route === 'orderForm') return orderFormView();
+  if (state.route === 'suppliers') return suppliersView();
+  if (state.route === 'supplierForm') return supplierFormView();
+  if (state.route === 'sales') return salesView();
+  if (state.route === 'saleForm') return saleFormView();
+  if (state.route === 'invoices') return invoicesView();
+  if (state.route === 'inventory') return inventoryView();
   if (state.route === 'staff') return staffView();
   if (state.route === 'settings') return settingsView();
   return homeView();
 }
 
 function render() {
-  if (!state.session && !state.demo) {
+  if (!state.session) {
     app.innerHTML = loginView();
     bindEvents();
     return;
@@ -399,6 +453,7 @@ function bindEvents() {
   document.querySelectorAll('[data-route]').forEach(node => node.addEventListener('click', () => {
     if (node.dataset.route === 'productForm') state.editingProduct = null;
     if (node.dataset.route === 'staff') state.editingStaff = null;
+    if (node.dataset.route === 'supplierForm') state.editingSupplier = null;
     go(node.dataset.route);
   }));
   document.querySelectorAll('[data-action]').forEach(node => node.addEventListener('click', handleAction));
@@ -407,6 +462,9 @@ function bindEvents() {
   document.querySelector('#staffForm')?.addEventListener('submit', saveStaff);
   document.querySelector('#settingsForm')?.addEventListener('submit', saveSettings);
   document.querySelector('#orderForm')?.addEventListener('submit', saveOrder);
+  document.querySelector('#supplierForm')?.addEventListener('submit', saveSupplier);
+  document.querySelector('#saleForm')?.addEventListener('submit', saveSale);
+  document.querySelectorAll('[data-order-status]').forEach(select => select.addEventListener('change', updateOrderStatus));
   document.querySelector('#importFile')?.addEventListener('change', onImportFile);
   document.querySelector('#rxFile')?.addEventListener('change', event => {
     state.prescriptionFile = event.target.files?.[0] || null;
@@ -433,10 +491,15 @@ function bindEvents() {
   }
 }
 function go(route, push = true) {
-  const routes = ['home', 'products', 'medications', 'skincare', 'other', 'productForm', 'prescription', 'orders', 'orderForm', 'upload', 'upload-moh', 'upload-inventory', 'staff', 'settings'];
+  const routes = ['home', 'products', 'medications', 'skincare', 'other', 'productForm', 'prescription', 'orders', 'orderForm', 'sales', 'saleForm', 'invoices', 'suppliers', 'supplierForm', 'inventory', 'upload', 'upload-moh', 'upload-inventory', 'staff', 'settings'];
   if (!routes.includes(route)) route = 'home';
-  const required = { products: 'products.read', medications: 'products.read', skincare: 'products.read', other: 'products.read', productForm: 'products.write', 'upload': 'imports.write', 'upload-moh': 'imports.write', 'upload-inventory': 'imports.write', staff: 'admin', settings: 'admin', orders: 'orders.write', orderForm: 'orders.write', prescription: 'prescriptions.read' }[route];
-  if ((required === 'admin' && !isAdmin()) || (required && required !== 'admin' && !can(required))) {
+  const required = { products: 'products.read', medications: 'products.read', skincare: 'products.read', other: 'products.read', productForm: 'products.write', 'upload': 'imports.write', 'upload-moh': 'imports.write', 'upload-inventory': 'imports.write', staff: 'admin', settings: 'admin', orders: 'orders.write', orderForm: 'orders.write', prescription: 'prescriptions.read', sales: 'sales.read', saleForm: 'sales.write', invoices: 'invoices.read', suppliers: 'suppliers.read', supplierForm: 'suppliers.write', inventory: 'inventory.write' }[route];
+  const extraAccess = {
+    sales: can('sales.write'),
+    suppliers: can('suppliers.write'),
+    invoices: can('invoices.write')
+  }[route] || false;
+  if ((required === 'admin' && !isAdmin()) || (required && required !== 'admin' && !can(required) && !extraAccess)) {
     flash('ليست لديك صلاحية الوصول إلى هذه الصفحة.', 'error');
     return;
   }
@@ -461,11 +524,29 @@ function handleAction(event) {
     } else go('home', false);
   }
   if (action === 'logout') signOut();
-  if (action === 'demo') enterDemo();
   if (action === 'edit-product') {
     state.editingProduct = state.products.find(p => p.id === button.dataset.id) || null;
     if (state.editingProduct) go('productForm');
   }
+  if (action === 'delete-product') deleteProduct(button.dataset.id);
+  if (action === 'delete-order') deleteOrder(button.dataset.id);
+  if (action === 'edit-supplier') {
+    state.editingSupplier = state.suppliers.find(supplier => supplier.id === button.dataset.id) || null;
+    if (state.editingSupplier) go('supplierForm');
+  }
+  if (action === 'delete-supplier') deleteSupplier(button.dataset.id);
+  if (action === 'add-sale-line') {
+    const lines = document.querySelector('#saleLines');
+    lines?.insertAdjacentHTML('beforeend', saleLineView());
+    lines?.lastElementChild?.querySelector('[data-action="remove-sale-line"]')?.addEventListener('click', handleAction);
+  }
+  if (action === 'remove-sale-line') {
+    const lines = document.querySelectorAll('.sale-line');
+    if (lines.length > 1) button.closest('.sale-line')?.remove();
+    else flash('يجب أن تحتوي العملية على صنف واحد على الأقل.', 'error');
+  }
+  if (action === 'mark-invoice-paid') markInvoicePaid(button.dataset.id);
+  if (action === 'void-sale') voidSale(button.dataset.id);
   if (action === 'edit-staff') {
     state.editingStaff = state.staff.find(p => p.id === button.dataset.id) || null;
     render();
@@ -519,17 +600,30 @@ async function loadProfile() {
   subscribeRealtime();
 }
 async function loadCloudData() {
-  const [products, pharmacy, staff, orders] = await Promise.all([
-    fetchProducts(),
+  const [products, pharmacy, staff, orders, suppliers, sales, invoices, movements] = await Promise.all([
+    can('products.read') || can('products.write') || can('sales.write') || can('prescriptions.read')
+      ? fetchProducts()
+      : Promise.resolve([]),
     supabase.from('pharmacies').select('*').eq('id', state.profile.pharmacy_id).single(),
     isAdmin() ? supabase.from('profiles').select('id,username,display_name,phone,contact_email,role,permissions,is_active').eq('pharmacy_id', state.profile.pharmacy_id).eq('role', 'staff').order('display_name') : Promise.resolve({ data: [], error: null }),
-    can('orders.write') ? supabase.from('customer_orders').select('*').eq('pharmacy_id', state.profile.pharmacy_id).order('created_at', { ascending: false }).limit(100) : Promise.resolve({ data: [], error: null })
+    can('orders.write') ? supabase.from('customer_orders').select('*').eq('pharmacy_id', state.profile.pharmacy_id).order('created_at', { ascending: false }).limit(100) : Promise.resolve({ data: [], error: null }),
+    can('suppliers.read') || can('suppliers.write') ? supabase.from('suppliers').select('*').eq('pharmacy_id', state.profile.pharmacy_id).order('name') : Promise.resolve({ data: [], error: null }),
+    can('sales.read') || can('sales.write') ? supabase.from('sales').select('*,sale_items(*)').eq('pharmacy_id', state.profile.pharmacy_id).order('created_at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
+    can('invoices.read') || can('invoices.write') ? supabase.from('invoices').select('*,sales(sale_number,total)').eq('pharmacy_id', state.profile.pharmacy_id).order('created_at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
+    can('inventory.write') ? supabase.from('inventory_movements').select('*,products(name)').eq('pharmacy_id', state.profile.pharmacy_id).order('created_at', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null })
   ]);
   if (pharmacy.error) throw pharmacy.error;
+  for (const result of [staff, orders, suppliers, sales, invoices, movements]) {
+    if (result.error) throw result.error;
+  }
   state.products = products;
   state.pharmacy = pharmacy.data;
   state.staff = staff.data || [];
   state.orders = orders.data || [];
+  state.suppliers = suppliers.data || [];
+  state.sales = sales.data || [];
+  state.invoices = invoices.data || [];
+  state.inventoryMovements = movements.data || [];
   state.settings = { ...defaultSettings, ...(pharmacy.data.settings || {}), name: pharmacy.data.name || defaultSettings.name };
 }
 async function fetchProducts() {
@@ -540,6 +634,7 @@ async function fetchProducts() {
       .select('*')
       .eq('pharmacy_id', state.profile.pharmacy_id)
       .order('name')
+      .eq('is_active', true)
       .range(from, from + pageSize - 1);
     if (error) throw error;
     products.push(...(data || []));
@@ -553,6 +648,11 @@ function subscribeRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'products', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, scheduleProductRefresh)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'pharmacies', filter: `id=eq.${state.profile.pharmacy_id}` }, refreshPharmacy)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_orders', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, scheduleOrdersRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'suppliers', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, () => refreshCloudData('suppliers'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'sales', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, () => refreshCloudData('sales'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'invoices', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, () => refreshCloudData('invoices'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'sale_items', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, () => refreshCloudData('sales'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory_movements', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, () => refreshOperationalData('inventory'))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles', filter: `pharmacy_id=eq.${state.profile.pharmacy_id}` }, async event => {
       if (event.new?.id === state.profile.id) {
         if (event.new.is_active === false) {
@@ -584,7 +684,6 @@ async function refreshProducts() {
   } catch (error) {
     return flash('تعذّر تحديث الأصناف مباشرة: ' + error.message, 'error');
   }
-  if (state.demo) saveDemo();
   render();
 }
 async function refreshPharmacy() {
@@ -596,27 +695,43 @@ async function refreshPharmacy() {
 }
 async function refreshOrders() {
   const { data, error } = await supabase.from('customer_orders').select('*').eq('pharmacy_id', state.profile.pharmacy_id).order('created_at', { ascending: false }).limit(100);
-  if (!error) { state.orders = data || []; render(); }
-}
-async function signOut() {
-  if (!state.demo) {
-    const { error } = await supabase.auth.signOut();
-    if (error) return flash('تعذّر تسجيل الخروج: ' + error.message, 'error');
-  }
-  state.session = null;
-  state.profile = null;
-  state.demo = false;
-  state.route = 'home';
+  if (error) return flash('تعذّر تحديث الطلبات: ' + error.message, 'error');
+  state.orders = data || [];
   render();
 }
-function enterDemo() {
-  state.demo = true;
-  state.session = { user: { id: 'demo-owner' } };
-  state.profile = { id: 'demo-owner', username: 'owner', display_name: 'مالك الصيدلية', role: 'admin', permissions: {} };
-  state.products = JSON.parse(localStorage.getItem('pharmacy-demo-products') || 'null') || demoProducts;
-  state.settings = { ...defaultSettings, ...(JSON.parse(localStorage.getItem('pharmacy-demo-settings') || 'null') || {}) };
-  state.staff = JSON.parse(localStorage.getItem('pharmacy-demo-staff') || 'null') || [];
-  state.orders = JSON.parse(localStorage.getItem('pharmacy-demo-orders') || 'null') || [];
+async function refreshOperationalData(target) {
+  const pharmacyId = state.profile.pharmacy_id;
+  try {
+    if (target === 'suppliers' && (can('suppliers.read') || can('suppliers.write'))) {
+      const { data, error } = await supabase.from('suppliers').select('*').eq('pharmacy_id', pharmacyId).order('name');
+      if (error) throw error;
+      state.suppliers = data || [];
+    }
+    if (target === 'inventory' && can('inventory.write')) {
+      const { data, error } = await supabase.from('inventory_movements').select('*,products(name)').eq('pharmacy_id', pharmacyId).order('created_at', { ascending: false }).limit(300);
+      if (error) throw error;
+      state.inventoryMovements = data || [];
+    }
+    if ((target === 'sales' || target === 'all') && (can('sales.read') || can('sales.write'))) {
+      const { data, error } = await supabase.from('sales').select('*,sale_items(*)').eq('pharmacy_id', pharmacyId).order('created_at', { ascending: false }).limit(200);
+      if (error) throw error;
+      state.sales = data || [];
+    }
+    if ((target === 'invoices' || target === 'all') && (can('invoices.read') || can('invoices.write'))) {
+      const { data, error } = await supabase.from('invoices').select('*,sales(sale_number,total)').eq('pharmacy_id', pharmacyId).order('created_at', { ascending: false }).limit(200);
+      if (error) throw error;
+      state.invoices = data || [];
+    }
+    render();
+  } catch (error) {
+    flash(`تعذّر تحديث ${target}: ${error.message}`, 'error');
+  }
+}
+async function signOut() {
+  const { error } = await supabase.auth.signOut();
+  if (error) return flash('تعذّر تسجيل الخروج: ' + error.message, 'error');
+  state.session = null;
+  state.profile = null;
   state.route = 'home';
   render();
 }
@@ -635,7 +750,7 @@ function filterProducts() {
   const table = document.querySelector('#productsTable');
   if (table) {
     table.innerHTML = productTable(filtered);
-    table.querySelectorAll('[data-action="edit-product"]').forEach(button => button.addEventListener('click', handleAction));
+    table.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', handleAction));
   }
 }
 function nullableBoolean(value) {
@@ -647,7 +762,6 @@ async function analyzePrescription() {
   if (!state.prescriptionFile) return flash('اختر صورة الوصفة أولاً.', 'error');
   if (!state.prescriptionFile.type.startsWith('image/')) return flash('يدعم القارئ صور JPG وPNG وWebP فقط.', 'error');
   if (state.prescriptionFile.size > 8 * 1024 * 1024) return flash('حجم صورة الوصفة يجب ألا يتجاوز 8 ميغابايت.', 'error');
-  if (state.demo) return flash('يتطلب قارئ الوصفات تسجيل دخول سحابي ومفتاح رؤية مُعدّ في الخادم.', 'error');
   state.prescriptionLoading = true;
   state.prescriptionResult = null;
   render();
@@ -693,7 +807,6 @@ async function fetchProductImage() {
   const name = String(data.get('name') || '').trim();
   const barcode = String(data.get('barcode') || '').trim();
   if (!name && !barcode) return flash('أدخل اسم الصنف أو الباركود أولاً.', 'error');
-  if (state.demo) return flash('جلب الصور الحقيقية متاح بعد الربط السحابي.', 'error');
   const button = document.querySelector('[data-action="fetch-product-image"]');
   if (button) button.disabled = true;
   try {
@@ -714,7 +827,6 @@ async function fetchProductImage() {
 async function uploadProductImage(file) {
   if (!file) return '';
   if (!file.type.startsWith('image/') || file.size > 8 * 1024 * 1024) throw new Error('الصورة يجب أن تكون JPG أو PNG أو WebP وحجمها أقل من 8 ميغابايت.');
-  if (state.demo) return '';
   const path = `${state.profile.pharmacy_id}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g, '_')}`;
   const { error } = await supabase.storage.from('product-images').upload(path, file, { upsert: false, contentType: file.type });
   if (error) throw error;
@@ -732,7 +844,7 @@ async function saveProduct(event) {
     if (imageFile instanceof File && imageFile.size) imageUrl = await uploadProductImage(imageFile);
     const product = {
       ...(state.editingProduct?.id ? { id: state.editingProduct.id } : {}),
-      ...(state.demo ? {} : { pharmacy_id: state.profile.pharmacy_id }),
+      pharmacy_id: state.profile.pharmacy_id,
       name,
       active_ingredient: String(form.get('active_ingredient') || '').trim() || null,
       barcode: String(form.get('barcode') || '').trim() || null,
@@ -743,18 +855,12 @@ async function saveProduct(event) {
       refrigerated: nullableBoolean(String(form.get('refrigerated'))),
       expiry_date: String(form.get('expiry_date') || '') || null,
       image_url: safeHttpUrl(imageUrl) || null,
+      is_active: true,
       updated_at: new Date().toISOString()
     };
-    if (state.demo) {
-      const index = state.products.findIndex(p => p.id === product.id);
-      if (index >= 0) state.products[index] = { ...state.products[index], ...product };
-      else state.products.unshift({ ...product, id: crypto.randomUUID() });
-      saveDemo();
-    } else {
-      const { error } = await supabase.from('products').upsert(product, { onConflict: 'pharmacy_id,name' });
-      if (error) throw error;
-      await refreshProducts();
-    }
+    const { error } = await supabase.from('products').upsert(product, { onConflict: 'pharmacy_id,name' });
+    if (error) throw error;
+    await refreshProducts();
     state.editingProduct = null;
     flash('تم حفظ بيانات الصنف.');
     go('products', false);
@@ -813,18 +919,16 @@ async function runImport() {
   let batchId = null;
   let processed = 0;
   try {
-    if (!state.demo) {
-      const { data: batch, error } = await supabase.from('import_batches').insert({
-        pharmacy_id: state.profile.pharmacy_id,
-        created_by: state.session.user.id,
-        source: draft.source,
-        file_name: draft.fileName,
-        row_count: draft.rowCount,
-        status: 'processing'
-      }).select('id').single();
-      if (error) throw error;
-      batchId = batch.id;
-    }
+    const { data: batch, error: batchError } = await supabase.from('import_batches').insert({
+      pharmacy_id: state.profile.pharmacy_id,
+      created_by: state.session.user.id,
+      source: draft.source,
+      file_name: draft.fileName,
+      row_count: draft.rowCount,
+      status: 'processing'
+    }).select('id').single();
+    if (batchError) throw batchError;
+    batchId = batch.id;
     const result = await new Promise((resolve, reject) => {
       worker.onmessage = async event => {
         const message = event.data;
@@ -834,22 +938,16 @@ async function runImport() {
               const existing = state.products.find(p => p.name.trim().toLowerCase() === product.name.trim().toLowerCase());
               return {
                 ...(existing?.id ? { id: existing.id } : {}),
-                ...(state.demo ? {} : { pharmacy_id: state.profile.pharmacy_id }),
+                pharmacy_id: state.profile.pharmacy_id,
                 ...product,
+                quantity: product.quantity ?? existing?.quantity ?? 0,
+                category: product.category ?? existing?.category ?? 'أدوية',
+                is_active: true,
                 updated_at: new Date().toISOString()
               };
             });
-            if (state.demo) {
-              for (const item of chunk) {
-                const index = state.products.findIndex(p => p.name.trim().toLowerCase() === item.name.trim().toLowerCase());
-                if (index >= 0) state.products[index] = { ...state.products[index], ...item };
-                else state.products.push({ ...item, id: crypto.randomUUID(), quantity: item.quantity || 0 });
-              }
-              saveDemo();
-            } else {
-              const { error } = await supabase.from('products').upsert(chunk, { onConflict: 'pharmacy_id,name' });
-              if (error) throw error;
-            }
+            const { error } = await supabase.from('products').upsert(chunk, { onConflict: 'pharmacy_id,name' });
+            if (error) throw error;
             processed += chunk.length;
             if (progress) {
               const percent = Math.min(100, Math.round((message.processed / draft.rowCount) * 100));
@@ -867,15 +965,13 @@ async function runImport() {
       worker.postMessage({ type: 'import', mappings, source: draft.source });
     });
     if (!result.importedCount) throw new Error('لم نعثر على صفوف صالحة بأسماء أصناف.');
-    if (!state.demo) {
-      const { error } = await supabase.from('import_batches').update({
-        imported_count: result.importedCount,
-        failed_count: result.skippedCount,
-        status: 'completed'
-      }).eq('id', batchId);
-      if (error) throw error;
-      await refreshProducts();
-    }
+    const { error } = await supabase.from('import_batches').update({
+      imported_count: result.importedCount,
+      failed_count: result.skippedCount,
+      status: 'completed'
+    }).eq('id', batchId);
+    if (error) throw error;
+    await refreshProducts();
     worker.terminate();
     state.importWorker = null;
     state.importDraft = null;
@@ -920,24 +1016,15 @@ async function saveStaff(event) {
     return flash('كلمة المرور الأولية يجب أن تتكون من 10 أحرف على الأقل.', 'error');
   }
   try {
-    if (state.demo) {
-      if (state.editingStaff) {
-        state.staff = state.staff.map(member => member.id === state.editingStaff.id ? { ...member, ...staff } : member);
-      } else {
-        state.staff.unshift({ ...staff, id: crypto.randomUUID(), is_active: true });
-      }
-      saveDemo();
-    } else {
-      const payload = state.editingStaff
-        ? { action: 'update', id: state.editingStaff.id, ...staff, password: String(form.get('password') || ''), is_active: form.get('is_active') !== 'false' }
-        : { action: 'create', ...staff, password: String(form.get('password') || '') };
-      const { data, error } = await supabase.functions.invoke('staff-admin', { body: payload });
-      if (error) throw new Error(error.message);
-      if (data?.error) throw new Error(data.error);
-      const { data: members, error: membersError } = await supabase.from('profiles').select('id,username,display_name,phone,contact_email,role,permissions,is_active').eq('pharmacy_id', state.profile.pharmacy_id).eq('role', 'staff').order('display_name');
-      if (membersError) throw membersError;
-      state.staff = members || [];
-    }
+    const payload = state.editingStaff
+      ? { action: 'update', id: state.editingStaff.id, ...staff, password: String(form.get('password') || ''), is_active: form.get('is_active') !== 'false' }
+      : { action: 'create', ...staff, password: String(form.get('password') || '') };
+    const { data, error } = await supabase.functions.invoke('staff-admin', { body: payload });
+    if (error) throw new Error(error.message);
+    if (data?.error) throw new Error(data.error);
+    const { data: members, error: membersError } = await supabase.from('profiles').select('id,username,display_name,phone,contact_email,role,permissions,is_active').eq('pharmacy_id', state.profile.pharmacy_id).eq('role', 'staff').order('display_name');
+    if (membersError) throw membersError;
+    state.staff = members || [];
     state.editingStaff = null;
     render();
     flash('تم حفظ حساب الموظف وصلاحياته.');
@@ -959,14 +1046,9 @@ async function saveSettings(event) {
     categories: [...new Set(categories.length ? categories : categoriesDefault)]
   };
   try {
-    if (state.demo) {
-      state.settings = settings;
-      saveDemo();
-    } else {
-      const { error } = await supabase.from('pharmacies').update({ name: settings.name, settings: { ...settings, name: undefined } }).eq('id', state.profile.pharmacy_id);
-      if (error) throw error;
-      state.settings = settings;
-    }
+    const { error } = await supabase.from('pharmacies').update({ name: settings.name, settings: { ...settings, name: undefined } }).eq('id', state.profile.pharmacy_id);
+    if (error) throw error;
+    state.settings = settings;
     render();
     flash('تم حفظ الإعدادات ومزامنتها.');
   } catch (error) {
@@ -986,19 +1068,131 @@ async function saveOrder(event) {
     notes: String(form.get('notes') || '').trim()
   };
   try {
-    if (state.demo) {
-      state.orders.unshift({ ...order, id: crypto.randomUUID(), status: 'new' });
-      saveDemo();
-    } else {
-      const { error } = await supabase.from('customer_orders').insert({ ...order, pharmacy_id: state.profile.pharmacy_id, created_by: state.session.user.id });
-      if (error) throw error;
-      await refreshOrders();
-    }
+    const { error } = await supabase.from('customer_orders').insert({ ...order, pharmacy_id: state.profile.pharmacy_id, created_by: state.session.user.id });
+    if (error) throw error;
+    await refreshOrders();
     flash('تم تسجيل الطلب.');
     go('orders', false);
   } catch (error) {
     flash('تعذّر تسجيل الطلب: ' + error.message, 'error');
   }
+}
+async function saveSupplier(event) {
+  event.preventDefault();
+  if (!can('suppliers.write')) return flash('ليست لديك صلاحية إدارة الموردين.', 'error');
+  const form = new FormData(event.currentTarget);
+  const supplier = {
+    pharmacy_id: state.profile.pharmacy_id,
+    name: String(form.get('name') || '').trim(),
+    contact_name: String(form.get('contact_name') || '').trim() || null,
+    phone: String(form.get('phone') || '').trim() || null,
+    email: String(form.get('email') || '').trim() || null,
+    address: String(form.get('address') || '').trim() || null,
+    notes: String(form.get('notes') || '').trim() || null,
+    is_active: form.get('is_active') === 'true',
+    updated_at: new Date().toISOString()
+  };
+  if (!supplier.name) return flash('اسم المورد مطلوب.', 'error');
+  try {
+    let query = supabase.from('suppliers');
+    query = state.editingSupplier
+      ? query.update(supplier).eq('id', state.editingSupplier.id).eq('pharmacy_id', state.profile.pharmacy_id)
+      : query.insert(supplier);
+    const { error } = await query;
+    if (error) throw error;
+    state.editingSupplier = null;
+    await refreshOperationalData('suppliers');
+    go('suppliers', false);
+    flash('تم حفظ بيانات المورد في قاعدة البيانات.');
+  } catch (error) {
+    flash('تعذّر حفظ المورد: ' + error.message, 'error');
+  }
+}
+async function saveSale(event) {
+  event.preventDefault();
+  if (!can('sales.write')) return flash('ليست لديك صلاحية تسجيل المبيعات.', 'error');
+  const form = new FormData(event.currentTarget);
+  const saleLines = [...document.querySelectorAll('.sale-line')].map(line => ({
+    product_id: line.querySelector('.sale-product')?.value,
+    quantity: Number(line.querySelector('.sale-quantity')?.value)
+  }));
+  if (saleLines.some(line => !line.product_id || !Number.isInteger(line.quantity) || line.quantity < 1)) {
+    return flash('اختر صنفاً وكمية صحيحة لكل سطر.', 'error');
+  }
+  try {
+    const { data, error } = await supabase.rpc('create_sale', {
+      target_pharmacy: state.profile.pharmacy_id,
+      sale_lines: saleLines,
+      target_discount: Number(form.get('discount') || 0),
+      target_payment_method: String(form.get('payment_method')),
+      target_payment_status: String(form.get('payment_status')),
+      target_paid_amount: Number(form.get('paid_amount') || 0),
+      target_notes: String(form.get('notes') || '').trim() || null
+    });
+    if (error) throw error;
+    await Promise.all([refreshProducts(), refreshOperationalData('all')]);
+    go('sales', false);
+    flash(`تم اعتماد البيع وإنشاء الفاتورة ${data ? `(${data})` : ''}.`);
+  } catch (error) {
+    flash('تعذّر تسجيل البيع: ' + error.message, 'error');
+  }
+}
+async function markInvoicePaid(id) {
+  if (!can('invoices.write')) return flash('ليست لديك صلاحية تحديث الفواتير.', 'error');
+  const invoice = state.invoices.find(item => item.id === id);
+  if (!invoice || invoice.payment_status === 'refunded') return flash('لا يمكن تسجيل سداد فاتورة مستردة.', 'error');
+  const total = Number(invoice?.sales?.total);
+  if (!invoice || !Number.isFinite(total)) return flash('تعذّر العثور على إجمالي الفاتورة.', 'error');
+  const { error } = await supabase.from('invoices')
+    .update({ payment_status: 'paid', paid_amount: total })
+    .eq('id', id)
+    .eq('pharmacy_id', state.profile.pharmacy_id);
+  if (error) return flash('تعذّر تحديث حالة السداد: ' + error.message, 'error');
+  await refreshOperationalData('invoices');
+  flash('تم تسجيل الفاتورة كمدفوعة.');
+}
+async function voidSale(id) {
+  if (!can('sales.write') || !window.confirm('سيتم إلغاء البيع وإرجاع كمياته للمخزون وتحديث الفاتورة. هل تريد المتابعة؟')) return;
+  const { error } = await supabase.rpc('void_sale', {
+    target_sale: id,
+    target_pharmacy: state.profile.pharmacy_id
+  });
+  if (error) return flash('تعذّر إلغاء البيع: ' + error.message, 'error');
+  await Promise.all([refreshProducts(), refreshOperationalData('all')]);
+  flash('تم إلغاء البيع وإرجاع المخزون وتحديث الفاتورة.');
+}
+async function deleteSupplier(id) {
+  if (!can('suppliers.write') || !window.confirm('هل تريد حذف هذا المورد نهائياً؟')) return;
+  const { error } = await supabase.from('suppliers').delete().eq('id', id).eq('pharmacy_id', state.profile.pharmacy_id);
+  if (error) return flash('تعذّر حذف المورد: ' + error.message, 'error');
+  await refreshOperationalData('suppliers');
+  flash('تم حذف المورد.');
+}
+async function deleteProduct(id) {
+  if (!can('products.write') || !window.confirm('سيتم إيقاف الصنف وإخفاؤه من البحث مع الاحتفاظ بسجل المخزون والمبيعات. هل تريد المتابعة؟')) return;
+  const { error } = await supabase.from('products').update({ is_active: false, updated_at: new Date().toISOString() })
+    .eq('id', id).eq('pharmacy_id', state.profile.pharmacy_id);
+  if (error) return flash('تعذّر إيقاف الصنف: ' + error.message, 'error');
+  await refreshProducts();
+  flash('تم إيقاف الصنف مع الاحتفاظ بسجلاته.');
+}
+async function deleteOrder(id) {
+  if (!can('orders.write') || !window.confirm('هل تريد حذف هذا الطلب؟')) return;
+  const { error } = await supabase.from('customer_orders').delete().eq('id', id).eq('pharmacy_id', state.profile.pharmacy_id);
+  if (error) return flash('تعذّر حذف الطلب: ' + error.message, 'error');
+  await refreshOrders();
+  flash('تم حذف الطلب.');
+}
+async function updateOrderStatus(event) {
+  if (!can('orders.write')) return flash('ليست لديك صلاحية تحديث الطلبات.', 'error');
+  const select = event.currentTarget;
+  const { error } = await supabase.from('customer_orders')
+    .update({ status: select.value })
+    .eq('id', select.dataset.id)
+    .eq('pharmacy_id', state.profile.pharmacy_id);
+  if (error) return flash('تعذّر تحديث حالة الطلب: ' + error.message, 'error');
+  await refreshOrders();
+  flash('تم تحديث حالة الطلب.');
 }
 
 supabase.auth.onAuthStateChange((event) => {
@@ -1006,7 +1200,6 @@ supabase.auth.onAuthStateChange((event) => {
     state.session = null;
     state.profile = null;
     state.pharmacy = null;
-    state.demo = false;
     render();
   }
 });
