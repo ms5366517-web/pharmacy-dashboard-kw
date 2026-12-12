@@ -53,6 +53,8 @@ const state = {
   session: null,
   profile: null,
   pharmacy: null,
+  recoveryMode: false,
+  recoveryNotice: '',
   route: 'home',
   history: ['home'],
   drawer: false,
@@ -98,18 +100,20 @@ const flash = (message, type = 'success') => {
   window.clearTimeout(flash.timeout);
   flash.timeout = window.setTimeout(() => toast.classList.remove('show'), 3500);
 };
-function loginView(error = '') {
+function loginView(error = '', message = '') {
   return `<div class="login-page" dir="rtl">
     <div class="login-brand"><span class="brand-icon">${icons.logo}</span><div><strong>${escapeHtml(state.settings.name)}</strong><small>${escapeHtml(state.settings.description)}</small></div></div>
     <section class="login-card">
       <div class="login-mark">${icons.logo}</div>
       <h1>تسجيل الدخول</h1><p>أدخل بيانات حساب الصيدلية للمتابعة</p>
       ${error ? `<div class="notice error">${escapeHtml(error)}</div>` : ''}
+      ${message ? `<div class="notice success">${escapeHtml(message)}</div>` : ''}
       <form id="loginForm">
         <label class="field-label">اسم المستخدم<input name="identity" required autocomplete="username" placeholder="اسم المستخدم"></label>
         <label class="field-label">كلمة المرور<input name="password" type="password" required autocomplete="current-password" placeholder="كلمة المرور"></label>
         <button class="btn primary full" type="submit">تسجيل الدخول</button>
       </form>
+      <button class="text-btn password-recovery" data-action="send-password-recovery">نسيت كلمة المرور؟ أرسل رابط استعادة</button>
       <div class="login-note">تسجيل الدخول متصل بقاعدة البيانات السحابية. اطلب حساباً من مدير الصيدلية.</div>
     </section>
   </div>`;
@@ -439,6 +443,11 @@ function currentView() {
 }
 
 function render() {
+  if (state.recoveryMode) {
+    app.innerHTML = `<div class="login-page" dir="rtl"><section class="login-card"><div class="login-mark">${icons.logo}</div><h1>تعيين كلمة مرور جديدة</h1><p>أنشئ كلمة مرور قوية لحسابك</p>${state.recoveryNotice ? `<div class="notice error">${escapeHtml(state.recoveryNotice)}</div>` : ''}<form id="passwordRecoveryForm"><label class="field-label">كلمة المرور الجديدة<input name="password" type="password" required minlength="10" autocomplete="new-password"></label><label class="field-label">تأكيد كلمة المرور<input name="confirm_password" type="password" required minlength="10" autocomplete="new-password"></label><button class="btn primary full" type="submit">حفظ كلمة المرور</button></form></section></div>`;
+    bindEvents();
+    return;
+  }
   if (!state.session) {
     app.innerHTML = loginView();
     bindEvents();
@@ -458,6 +467,7 @@ function bindEvents() {
   }));
   document.querySelectorAll('[data-action]').forEach(node => node.addEventListener('click', handleAction));
   document.querySelector('#loginForm')?.addEventListener('submit', signIn);
+  document.querySelector('#passwordRecoveryForm')?.addEventListener('submit', updateRecoveredPassword);
   document.querySelector('#productForm')?.addEventListener('submit', saveProduct);
   document.querySelector('#staffForm')?.addEventListener('submit', saveStaff);
   document.querySelector('#settingsForm')?.addEventListener('submit', saveSettings);
@@ -524,6 +534,7 @@ function handleAction(event) {
     } else go('home', false);
   }
   if (action === 'logout') signOut();
+  if (action === 'send-password-recovery') sendPasswordRecovery();
   if (action === 'edit-product') {
     state.editingProduct = state.products.find(p => p.id === button.dataset.id) || null;
     if (state.editingProduct) go('productForm');
@@ -584,6 +595,46 @@ async function signIn(event) {
     bindEvents();
     console.error(loadError);
   }
+}
+async function sendPasswordRecovery() {
+  const identity = String(document.querySelector('#loginForm [name="identity"]')?.value || '').trim();
+  if (!identity.includes('@')) return flash('اكتب بريدك الإلكتروني المسجل في Supabase أولاً.', 'error');
+  const { error } = await supabase.auth.resetPasswordForEmail(identity, {
+    redirectTo: `${location.origin}${location.pathname}`
+  });
+  if (error) {
+    app.innerHTML = loginView('', 'تعذّر إرسال الرابط. تحقق من إعدادات البريد وعنوان إعادة التوجيه في Supabase.');
+    bindEvents();
+    console.error('Password recovery request failed:', error.message);
+    return;
+  }
+  app.innerHTML = loginView('', 'إذا كان البريد مسجلاً، ستصلك رسالة لاستعادة كلمة المرور. افحص البريد الوارد والرسائل غير المرغوب فيها.');
+  bindEvents();
+}
+async function updateRecoveredPassword(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const password = String(form.get('password') || '');
+  const confirmation = String(form.get('confirm_password') || '');
+  if (password.length < 10) {
+    state.recoveryNotice = 'كلمة المرور يجب ألا تقل عن 10 أحرف.';
+    return render();
+  }
+  if (password !== confirmation) {
+    state.recoveryNotice = 'كلمتا المرور غير متطابقتين.';
+    return render();
+  }
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    state.recoveryNotice = 'تعذّر تحديث كلمة المرور: ' + error.message;
+    return render();
+  }
+  state.recoveryMode = false;
+  state.recoveryNotice = '';
+  const { error: signOutError } = await supabase.auth.signOut();
+  if (signOutError) return flash('تم تحديث كلمة المرور، لكن تعذّر إنهاء الجلسة: ' + signOutError.message, 'error');
+  app.innerHTML = loginView('', 'تم تحديث كلمة المرور. سجّل الدخول الآن.');
+  bindEvents();
 }
 async function loadProfile() {
   const { data: profile, error } = await supabase.from('profiles').select('*').eq('id', state.session.user.id).single();
@@ -1196,6 +1247,10 @@ async function updateOrderStatus(event) {
 }
 
 supabase.auth.onAuthStateChange((event) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    state.recoveryMode = true;
+    render();
+  }
   if (event === 'SIGNED_OUT') {
     state.session = null;
     state.profile = null;
