@@ -113,7 +113,8 @@ function loginView(error = '', message = '') {
         <label class="field-label">كلمة المرور<input name="password" type="password" required autocomplete="current-password" placeholder="كلمة المرور"></label>
         <button class="btn primary full" type="submit">تسجيل الدخول</button>
       </form>
-      <button class="text-btn password-recovery" data-action="send-password-recovery">نسيت كلمة المرور؟ أرسل رابط استعادة</button>
+      <button class="text-btn password-recovery" type="button" data-action="send-password-recovery">نسيت كلمة المرور؟ أرسل رابط استعادة</button>
+      <div id="recoveryFeedback" class="notice" role="status" hidden></div>
       <div class="login-note">تسجيل الدخول متصل بقاعدة البيانات السحابية. اطلب حساباً من مدير الصيدلية.</div>
     </section>
   </div>`;
@@ -598,18 +599,27 @@ async function signIn(event) {
 }
 async function sendPasswordRecovery() {
   const identity = String(document.querySelector('#loginForm [name="identity"]')?.value || '').trim();
-  if (!identity.includes('@')) return flash('اكتب بريدك الإلكتروني المسجل في Supabase أولاً.', 'error');
+  const feedback = document.querySelector('#recoveryFeedback');
+  const showFeedback = (message, type) => {
+    if (!feedback) return;
+    feedback.hidden = false;
+    feedback.className = `notice ${type}`;
+    feedback.textContent = message;
+  };
+  if (!identity.includes('@')) {
+    showFeedback('اكتب بريد Gmail المسجل في Supabase داخل خانة اسم المستخدم أولاً، ثم اضغط هنا مرة أخرى.', 'error');
+    return;
+  }
+  showFeedback('جارٍ إرسال رابط الاستعادة إلى بريدك…', 'success');
   const { error } = await supabase.auth.resetPasswordForEmail(identity, {
     redirectTo: `${location.origin}${location.pathname}`
   });
   if (error) {
-    app.innerHTML = loginView('', 'تعذّر إرسال الرابط. تحقق من إعدادات البريد وعنوان إعادة التوجيه في Supabase.');
-    bindEvents();
+    showFeedback(`تعذّر إرسال الرابط: ${error.message}. تحقق من Redirect URLs وإعداد البريد في Supabase.`, 'error');
     console.error('Password recovery request failed:', error.message);
     return;
   }
-  app.innerHTML = loginView('', 'إذا كان البريد مسجلاً، ستصلك رسالة لاستعادة كلمة المرور. افحص البريد الوارد والرسائل غير المرغوب فيها.');
-  bindEvents();
+  showFeedback('تم طلب إرسال رابط الاستعادة. افحص البريد الوارد والرسائل غير المرغوب فيها.', 'success');
 }
 async function updateRecoveredPassword(event) {
   event.preventDefault();
